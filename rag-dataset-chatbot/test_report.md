@@ -1,10 +1,10 @@
-# Test Report — RAG-Based Dataset Chatbot
+# Test Report - RAG-Based Dataset Chatbot
 
 **Execution Date:** 2026-12-13  
-**Environment:** Python 3.11.2 (CPU-only PyTorch, `sentence-transformers==3.4.1`, `faiss-cpu==1.16.1`, `pandas==2.3.3`, `streamlit==1.68.0`, `groq==0.37.1`, `pytest==8.4.2`)  
-**Dataset Tested:** `data/college_faq.csv` (25 raw rows, 25 processed records, 0 duplicates, 0 empty rows)  
-**Retrieval Configuration:** `model=all-MiniLM-L6-v2` (CPU), `top_k=3`, `similarity_threshold=0.35`  
-**Groq API Configuration:** Configured via `.env` (`GROQ_MODEL=openai/gpt-oss-20b`)
+**Environment:** Python 3.11.2 (CPU PyTorch, `sentence-transformers==3.4.1`, `faiss-cpu==1.16.1`, `pandas==2.3.3`, `streamlit==1.68.0`, `groq==0.37.1`, `pytest==8.4.2`)  
+**Dataset Tested:** `data/college_faq.csv` (24 raw rows, 24 processed records, 0 duplicates, 0 empty rows)  
+**Retrieval Settings:** `model=all-MiniLM-L6-v2` (CPU), `top_k=3`, `similarity_threshold=0.35`  
+**Groq Model:** `openai/gpt-oss-20b`
 
 ---
 
@@ -12,44 +12,38 @@
 
 Command executed:
 ```bash
-rag-dataset-chatbot/.venv/bin/python -m pytest rag-dataset-chatbot/tests/test_chatbot.py -v
+pytest tests/test_chatbot.py -v
 ```
 
-**Result:** **18 passed, 0 failed**.
-
-### Issues Found & Fixed During Verification
-1. **CSV Quoting Bug (`data/college_faq.csv`):** Initial test run detected `ParserError: Expected 6 fields in line 23, saw 8` caused by unquoted commas inside `FAQ-022` question text. Fixed by wrapping the field in double quotes.
-2. **Threshold & Two-Stage Defense Calibration:** Evaluating `"Are students permitted to bring pet dogs or cats into the campus dormitories?"` scored `0.4243` against `FAQ-023` due to shared domain words (`students`, `campus`). Verified live that Stage 2 (strict Groq system prompt) accurately rejects this domain-adjacent unsupported question with `"I could not find this information in the provided dataset."`.
-3. **Active Groq Model Update:** Live API verification against Groq revealed `llama-3.1-8b-instant` returned `NotFoundError` on the active account; `client.models.list()` showed `openai/gpt-oss-20b` active. Updated default `GROQ_MODEL` to `openai/gpt-oss-20b` in `.env`, `.env.example`, `src/llm.py`, and `README.md`, then re-verified all live test cases.
+**Result:** **19 passed, 0 failed**
 
 ---
 
-## 2. Live End-to-End Test Cases (Executed with Real Groq API `openai/gpt-oss-20b`)
+## 2. Test Cases (Questions, Expected Answers, Actual Answers, and Grounding Check)
 
-| Test Case # | Category | User Question | Expected Result | Actual Result (Observed Live) | Top Match & Score | Pass / Fail |
+| # | Category | Question | Expected Answer | Actual Answer (Observed) | Top Match & Score | Correctly Grounded? |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **TC-01** | Direct factual | *"What are the Central Knowledge Library timings on weekdays?"* | Retrieve `FAQ-012` and state weekday timings strictly from dataset. | `used_llm=True`; answered: *"The Central Knowledge Library is open from **8:00 AM to 10:00 PM on weekdays**."* | `FAQ-012` (`0.7172`) | **Pass** |
-| **TC-02** | Admission | *"What is the eligibility criteria for B.Tech admission?"* | Retrieve `FAQ-003` and return exact B.Tech eligibility criteria. | `used_llm=True`; answered with 10+2 PCM, 60% (55% reserved), and JEE Main / State Entrance rank from `FAQ-003`. | `FAQ-003` (`0.8410`) | **Pass** |
-| **TC-03** | Courses | *"Which undergraduate engineering courses are available?"* | Retrieve `FAQ-001` in top-K and list the four B.Tech branches. | `used_llm=True`; listed CSE, AI&DS, ECE, and Mechanical Engineering from `FAQ-001`. | `FAQ-013` (`0.5097`), `FAQ-001` (`0.5083`) | **Pass** |
-| **TC-04** | Placements | *"What was the highest and average placement package in 2025?"* | Retrieve `FAQ-014` and return INR 28 LPA highest and INR 7.4 LPA average. | `used_llm=True`; answered: *"Highest package: INR 28 LPA / Average package: INR 7.4 LPA"*. | `FAQ-014` (`0.6593`) | **Pass** |
-| **TC-05** | Paraphrased | *"Can students from low-income families get financial aid or tuition waivers?"* | Match `FAQ-009` and cite Need-Cum-Merit Grant details. | `used_llm=True`; cited Need-Cum-Merit Grant (up to 40% fee waiver for annual income below INR 4,00,000). | `FAQ-009` (`0.4039`) | **Pass** |
-| **TC-06** | Hostel | *"How much is the annual fee for a twin-sharing AC hostel room?"* | Retrieve `FAQ-011` and return INR 1,08,000. | `used_llm=True`; answered: *"The annual fee for a twin-sharing AC hostel room is **INR 1,08,000**."* | `FAQ-011` (`0.6023`) | **Pass** |
-| **TC-07** | Fees | *"What is the annual tuition fee for B.Tech and MBA programs?"* | Retrieve `FAQ-007` and return INR 1,45,000 (B.Tech) and INR 1,60,000 (MBA). | `used_llm=True`; listed B.Tech INR 1,45,000/year and MBA INR 1,60,000/year. | `FAQ-007` (`0.7642`) | **Pass** |
-| **TC-08** | Unsupported (Stage 1 Gate) | *"What is the dress code for the annual convocation ceremony?"* | Below `0.35` threshold; return exact fallback without calling Groq. | `matched=[]`, `used_llm=False`, `fallback=True`; returned `"I could not find this information in the provided dataset."` | `NONE` (`0.2970`) | **Pass** |
-| **TC-08B** | Unsupported (Stage 2 Gate) | *"Are students permitted to bring pet dogs or cats into the campus dormitories?"* | Passes retrieval (`0.4243`), then Groq strict prompt returns exact fallback. | `matched=['FAQ-023', 'FAQ-010', 'FAQ-025']`, `used_llm=True`, `fallback=True`; returned `"I could not find this information in the provided dataset."` | `FAQ-023` (`0.4243`) | **Pass** |
-| **TC-09** | Out-of-dataset | *"Who won the 2022 FIFA World Cup in Qatar?"* | Below `0.35` threshold; return exact fallback without calling Groq. | `matched=[]`, `used_llm=False`, `fallback=True`; returned `"I could not find this information in the provided dataset."` | `NONE` (`0.1084`) | **Pass** |
-| **TC-10** | Empty / Invalid | `"   "` (also tested `""`, `"???"`, `"!@#"`) | Reject empty/invalid input and return exact fallback without calling Groq. | `matched=[]`, `used_llm=False`, `fallback=True`; returned `"I could not find this information in the provided dataset."` | `NONE` (`0.0000`) | **Pass** |
+| **1** | Direct factual | *"Where is AIT located?"* | Akshaya Institute of Technology is located in Tumakuru, Karnataka, India (Lingapura Obalapura Post, Koratagere Road, Tumakuru 572106). | Returned the exact Tumakuru, Karnataka address from `AIT002`. | `AIT002` (`0.6910`) | **Yes** |
+| **2** | Admission | *"What is the KCET college code for AIT?"* | The previously listed KCET code is `E191` (`AIT022`). | *"The previously listed KCET code is E191."* | `AIT022` (`0.8058`) | **Yes** |
+| **3** | Courses | *"Which engineering branches are offered at AIT?"* | CSE, AI&DS, ISE, ECE, Agricultural Engineering, and Mechanical Engineering (`AIT008`). | Listed CSE, AI&DS, ISE, ECE, Agricultural Engineering, and Mechanical Engineering from `AIT008`. | `AIT008` (`0.8271`) | **Yes** |
+| **4** | Placements | *"What are the placement statistics at AIT?"* | Verified current placement statistics are not available in this dataset (`AIT011`). | *"Verified current placement statistics are not available in this dataset. Request the latest placement report from the institute."* | `AIT011` (`0.7732`) | **Yes** (No invented numbers) |
+| **5** | Paraphrased | *"Can students get financial aid or scholarship support at AIT?"* | Scholarship availability, eligibility, and dates are not verified; contact institute (`AIT007`). | *"Scholarship availability eligibility and application dates are not verified. Contact the institute for current details."* | `AIT007` (`0.7396`) | **Yes** |
+| **6** | Hostel | *"Does AIT provide student hostel accommodation?"* | Hostel availability, fees, and facilities are not verified in this dataset (`AIT013`). | *"Hostel availability fees and facilities are not verified in this dataset. Confirm directly with the institute."* | `AIT013` (`0.7294`) | **Yes** |
+| **7** | Fees | *"What are the course fees at AIT?"* | Current course-wise fees are not verified; contact admissions office (`AIT006`). | *"Current course wise fees are not verified. Contact the admissions office for the latest fee structure."* | `AIT006` (`0.7121`) | **Yes** |
+| **8** | Unsupported | *"What is the dress code for the annual convocation ceremony?"* | `"I could not find this information in the provided dataset."` (without calling LLM) | `"I could not find this information in the provided dataset."` (`used_llm=False`) | `NONE` (`0.2657`) | **Yes** (Refused cleanly) |
+| **9** | Out-of-dataset | *"Who won the 2022 FIFA World Cup in Qatar?"* | `"I could not find this information in the provided dataset."` (without calling LLM) | `"I could not find this information in the provided dataset."` (`used_llm=False`) | `NONE` (`0.1738`) | **Yes** (Refused cleanly) |
+| **10** | Empty / Invalid | `"   "` (also `""`, `"???"`, `"!@#"`) | `"I could not find this information in the provided dataset."` (without calling LLM) | `"I could not find this information in the provided dataset."` (`used_llm=False`) | `NONE` (`0.0000`) | **Yes** (Refused cleanly) |
 
 ---
 
-## 3. Additional Automated Verification Results
+## 3. Additional Verification Results
 
 | Check | Description | Actual Result | Pass / Fail |
 | :--- | :--- | :--- | :--- |
-| **Python Compilation** | `python -m py_compile app.py src/*.py tests/test_chatbot.py` | Exited with code `0` (no syntax errors). | **Pass** |
+| **Python Compilation** | `python -m py_compile app.py src/*.py tests/test_chatbot.py` | Exited with code `0`. | **Pass** |
 | **JSON Loading & Provenance** | `test_load_json_dataset_and_preserve_provenance` | Loaded wrapper JSON (`records`), preserved `J-1` ID, row number `1`, and `LabDoc` source. | **Pass** |
-| **Missing Values & Deduplication** | `test_missing_values_and_duplicate_removal` | Removed 1 duplicate & 1 empty row out of 4; retained partial row `R3` with `original_row_number=3`. | **Pass** |
+| **Missing Values & Deduplication** | `test_missing_values_and_duplicate_removal` | Removed 1 duplicate and 1 empty row out of 4; retained partial row `R3`. | **Pass** |
 | **Empty & Invalid Column Validation** | `test_empty_dataset_and_required_column_validation` | Raised `DatasetError` for empty CSV, header-only CSV, and missing required columns. | **Pass** |
-| **Unit-Norm & Single-Pass Embedding** | `test_embeddings_are_normalized_and_not_recomputed_per_query` | Verified vector L2 norms `≈ 1.0` (`atol=1e-4`) and confirmed `embed_documents` is not called during `ask()`. | **Pass** |
-| **Groq Error Handling** | `test_llm_fallback_and_error_handling` | Verified `AuthenticationError` handling without leaking API key. | **Pass** |
-| **Streamlit Startup** | `streamlit run app.py --server.headless true` | `/_stcore/health` returned `ok` and `/` returned `HTTP 200`. | **Pass** |
+| **Unit-Norm & Single-Pass Embedding** | `test_embeddings_are_normalized_and_not_recomputed_per_query` | Verified L2 norms `≈ 1.0` and confirmed dataset is not re-embedded per question. | **Pass** |
+| **Citations, Model Switch & Evaluation** | `test_citations_model_switch_and_evaluation` | Verified `citations` provenance, per-query model switching, and 100% gate/ID hit rate on the 10-case benchmark. | **Pass** |
+| **Groq Error Handling** | `test_llm_fallback_and_error_handling` | Verified exact PDF prompt wording and `AuthenticationError` handling without exposing secrets. | **Pass** |

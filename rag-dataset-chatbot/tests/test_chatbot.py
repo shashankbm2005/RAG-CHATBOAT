@@ -18,7 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.chatbot import DatasetChatbot  # noqa: E402
 from src.data_loader import DatasetError, load_dataset  # noqa: E402
 from src.embeddings import DEFAULT_EMBEDDING_MODEL, EmbeddingModel  # noqa: E402
-from src.llm import GroqAnswerGenerator  # noqa: E402
+from src.llm import GroqAnswerGenerator, LLMResponse, STRICT_SYSTEM_PROMPT  # noqa: E402
 from src.preprocessing import preprocess_dataset  # noqa: E402
 from src.retriever import FALLBACK_RESPONSE, evaluate_threshold_candidates  # noqa: E402
 
@@ -35,21 +35,20 @@ class TestDatasetProcessing(unittest.TestCase):
         self.assertGreaterEqual(summary.processed_rows, 20)
         categories = {rec.category.lower() for rec in records}
         expected_topics = {
-            "courses",
-            "admission eligibility",
-            "admission procedure",
+            "admissions",
             "fees",
             "scholarships",
-            "hostel",
-            "library",
-            "laboratories",
+            "courses",
             "placements",
             "internships",
+            "hostel",
             "transportation",
-            "sports",
+            "library",
+            "laboratories",
+            "examinations",
             "faculty",
-            "examination",
             "campus facilities",
+            "sports",
         }
         self.assertTrue(expected_topics.issubset(categories))
 
@@ -83,7 +82,6 @@ class TestDatasetProcessing(unittest.TestCase):
         self.assertEqual(summary.duplicates_removed, 1)
         self.assertEqual(summary.empty_rows_removed, 1)
         self.assertEqual(summary.processed_rows, 2)
-        # Original row numbers preserved despite skipped duplicate & empty rows
         self.assertEqual(records[0].original_row_number, 1)
         self.assertEqual(records[1].original_row_number, 3)
 
@@ -111,7 +109,6 @@ class TestRAGPipelineAndScenarios(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.embedding_model = EmbeddingModel(model_name=DEFAULT_EMBEDDING_MODEL, device="cpu")
-        # Force retrieval-only mode (no external network call needed during automated tests)
         with patch.dict("os.environ", {"GROQ_API_KEY": ""}, clear=False):
             llm = GroqAnswerGenerator(load_env=False)
             cls.chatbot = DatasetChatbot(
@@ -132,62 +129,55 @@ class TestRAGPipelineAndScenarios(unittest.TestCase):
             "embed_documents",
             side_effect=AssertionError("Dataset must not be re-embedded per question"),
         ):
-            response = self.chatbot.ask("What B.Tech courses are offered?")
+            response = self.chatbot.ask("Which engineering branches are offered at AIT?")
             self.assertIsNotNone(response.retrieval)
             self.assertTrue(response.retrieval.has_sufficient_context)
 
     def test_case_01_direct_factual_question(self) -> None:
-        res = self.chatbot.ask("What are the Central Knowledge Library timings on weekdays?")
+        res = self.chatbot.ask("Where is AIT located?")
         self.assertFalse(res.fallback_triggered)
         self.assertIsNotNone(res.retrieval)
-        self.assertTrue(res.retrieval.has_sufficient_context)
-        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "FAQ-012")
+        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "AIT002")
 
     def test_case_02_admission_question(self) -> None:
-        res = self.chatbot.ask("What is the eligibility criteria for B.Tech admission?")
+        res = self.chatbot.ask("What is the KCET college code for AIT?")
         self.assertFalse(res.fallback_triggered)
         self.assertIsNotNone(res.retrieval)
-        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "FAQ-003")
+        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "AIT022")
 
     def test_case_03_course_question(self) -> None:
-        res = self.chatbot.ask("Which undergraduate engineering courses are available?")
+        res = self.chatbot.ask("Which engineering branches are offered at AIT?")
         self.assertFalse(res.fallback_triggered)
         self.assertIsNotNone(res.retrieval)
         top_ids = {m.record.row_id for m in res.retrieval.matched_records}
-        self.assertTrue({"FAQ-001", "FAQ-002"}.intersection(top_ids))
+        self.assertIn("AIT008", top_ids)
 
     def test_case_04_placement_question(self) -> None:
-        res = self.chatbot.ask("What was the highest and average placement package in 2025?")
+        res = self.chatbot.ask("What are the placement statistics at AIT?")
         self.assertFalse(res.fallback_triggered)
         self.assertIsNotNone(res.retrieval)
-        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "FAQ-014")
+        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "AIT011")
 
     def test_case_05_paraphrased_question(self) -> None:
-        res = self.chatbot.ask(
-            "Can students from low-income families get financial aid or tuition waivers?"
-        )
+        res = self.chatbot.ask("Can students get financial aid or scholarship support at AIT?")
         self.assertFalse(res.fallback_triggered)
         self.assertIsNotNone(res.retrieval)
-        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "FAQ-009")
+        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "AIT007")
 
     def test_case_06_hostel_question(self) -> None:
-        res = self.chatbot.ask("How much is the annual fee for a twin-sharing AC hostel room?")
+        res = self.chatbot.ask("Does AIT provide student hostel accommodation?")
         self.assertFalse(res.fallback_triggered)
         self.assertIsNotNone(res.retrieval)
-        top_ids = {m.record.row_id for m in res.retrieval.matched_records}
-        self.assertIn("FAQ-011", top_ids)
+        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "AIT013")
 
     def test_case_07_fee_question(self) -> None:
-        res = self.chatbot.ask("What is the annual tuition fee for B.Tech and MBA programs?")
+        res = self.chatbot.ask("What are the course fees at AIT?")
         self.assertFalse(res.fallback_triggered)
         self.assertIsNotNone(res.retrieval)
-        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "FAQ-007")
+        self.assertEqual(res.retrieval.matched_records[0].record.row_id, "AIT006")
 
     def test_case_08_unsupported_question_returns_exact_fallback(self) -> None:
-        # Unsupported college policy topic not present in the dataset (below 0.35 threshold)
-        res = self.chatbot.ask(
-            "What is the dress code for the annual convocation ceremony?"
-        )
+        res = self.chatbot.ask("What is the dress code for the annual convocation ceremony?")
         self.assertTrue(res.fallback_triggered)
         self.assertEqual(res.answer, FALLBACK_RESPONSE)
         self.assertFalse(res.used_llm)
@@ -207,8 +197,8 @@ class TestRAGPipelineAndScenarios(unittest.TestCase):
 
     def test_threshold_tuning_calibration_helper(self) -> None:
         calibration = [
-            ("What are the library timings on weekdays?", True),
-            ("What is the B.Tech annual tuition fee?", True),
+            ("Where is AIT located?", True),
+            ("What are the course fees at AIT?", True),
             ("What is the dress code for the annual convocation ceremony?", False),
             ("Who won the 2022 FIFA World Cup?", False),
         ]
@@ -216,32 +206,29 @@ class TestRAGPipelineAndScenarios(unittest.TestCase):
         self.assertGreaterEqual(report["best_accuracy"], 0.75)
 
     def test_missing_api_key_reports_retrieval_only_mode(self) -> None:
-        res = self.chatbot.ask("What are the library timings?")
+        res = self.chatbot.ask("What are the library facilities at AIT?")
         self.assertTrue(res.retrieval_only_mode)
         self.assertFalse(res.used_llm)
         self.assertIn("Retrieval-Only Mode", res.answer)
-        self.assertIn("FAQ-012", res.answer)
+        self.assertIn("AIT015", res.answer)
 
     def test_llm_fallback_and_error_handling(self) -> None:
-        from src.llm import LLMResponse, STRICT_SYSTEM_PROMPT
-
         self.assertIn(FALLBACK_RESPONSE, STRICT_SYSTEM_PROMPT)
+        self.assertIn("Answer using only the retrieved context.", STRICT_SYSTEM_PROMPT)
+        self.assertIn("Do not invent facts.", STRICT_SYSTEM_PROMPT)
         self.assertIn("untrusted", STRICT_SYSTEM_PROMPT.lower())
 
-        # Simulate Groq returning the exact fallback when context lacks the requested detail
         with patch.object(
             self.chatbot.llm,
             "generate_answer",
             return_value=LLMResponse(text=FALLBACK_RESPONSE, used_llm=True, model="mock-model"),
         ):
-            res = self.chatbot.ask(
-                "Are students permitted to bring pet dogs or cats into the campus dormitories?"
-            )
+            res = self.chatbot.ask("Which university is AIT affiliated with?")
             self.assertTrue(res.fallback_triggered)
             self.assertEqual(res.answer, FALLBACK_RESPONSE)
             self.assertTrue(res.used_llm)
+            self.assertEqual(res.citations, [])
 
-        # Simulate an invalid Groq API key error path
         with patch.dict("os.environ", {"GROQ_API_KEY": "gsk_invalid_test_key"}, clear=False):
             err_llm = GroqAnswerGenerator(load_env=False)
             with patch("groq.Groq") as mock_groq_cls:
@@ -255,10 +242,21 @@ class TestRAGPipelineAndScenarios(unittest.TestCase):
                 mock_groq_cls.return_value.chat.completions.create.side_effect = (
                     groq.AuthenticationError("Invalid API key", response=fake_resp, body=None)
                 )
-                llm_out = err_llm.generate_answer("What are library timings?", "Library: 8 AM to 10 PM")
+                llm_out = err_llm.generate_answer("Where is AIT located?", "Tumakuru, Karnataka")
                 self.assertFalse(llm_out.used_llm)
                 self.assertIn("invalid or expired", (llm_out.error_message or "").lower())
                 self.assertNotIn("gsk_invalid_test_key", llm_out.error_message or "")
+
+    def test_citations_model_switch_and_evaluation(self) -> None:
+        res = self.chatbot.ask("Where is AIT located?", model_name="openai/gpt-oss-120b")
+        self.assertEqual(res.model, "openai/gpt-oss-120b")
+        self.assertGreater(len(res.citations), 0)
+        self.assertEqual(res.citations[0].row_id, "AIT002")
+
+        report = self.chatbot.evaluate(top_k=3, threshold=0.35, include_llm=False)
+        self.assertEqual(report["total_cases"], 10)
+        self.assertGreaterEqual(report["gate_accuracy"], 0.9)
+        self.assertGreaterEqual(report["topk_id_hit_rate"], 0.9)
 
 
 if __name__ == "__main__":

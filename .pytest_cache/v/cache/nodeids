@@ -13,6 +13,7 @@
   "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_08_unsupported_question_returns_exact_fallback",
   "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_09_out_of_dataset_question_returns_exact_fallback",
   "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_10_empty_and_invalid_inputs",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_citations_model_switch_and_evaluation",
   "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_embeddings_are_normalized_and_not_recomputed_per_query",
   "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_llm_fallback_and_error_handling",
   "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_missing_api_key_reports_retrieval_only_mode",

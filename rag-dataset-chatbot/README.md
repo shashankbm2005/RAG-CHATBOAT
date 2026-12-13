@@ -2,7 +2,7 @@
 
 A modular, CPU-friendly Retrieval-Augmented Generation (RAG) chatbot built with **Python**, **Pandas**, **Sentence Transformers (`all-MiniLM-L6-v2`)**, **FAISS CPU (`IndexFlatIP`)**, **Groq API**, and **Streamlit**.
 
-> **Demonstration Data Notice:** The bundled `data/college_faq.csv` dataset represents a fictional institution (*Horizon Institute of Technology*) created strictly for software demonstration and testing. It does not contain verified information about any real college.
+> **Dataset Notice:** The bundled `data/college_faq.csv` file is a demonstration FAQ dataset for Akshaya Institute of Technology (AIT). Entries marked `Not Verified` or `Verify` should be confirmed against official institute documents before production use.
 
 ---
 
@@ -84,7 +84,7 @@ CSV / JSON File (Demo or User Upload)
 ```text
 rag-dataset-chatbot/
 ├── data/
-│   └── college_faq.csv          # 25 demonstration FAQ records across 15 topics
+│   └── college_faq.csv          # 24 demonstration FAQ records across core college topics
 ├── src/
 │   ├── __init__.py
 │   ├── data_loader.py           # CSV/JSON loader and column validator
@@ -173,13 +173,13 @@ Then open the local URL printed in the terminal (typically `http://localhost:850
 
 ## 10. Sample Questions (Demo Dataset)
 
-- *"What undergraduate and postgraduate courses are offered?"*
-- *"What is the eligibility criteria for B.Tech admission?"*
-- *"What is the annual tuition fee for B.Tech and MBA programs?"*
-- *"Can students from low-income families get financial aid or tuition waivers?"*
-- *"What were the placement statistics and top recruiters in 2025?"*
-- *"How much is the annual fee for a twin-sharing AC hostel room?"*
-- *"What are the library timings on weekdays?"*
+- *"Where is AIT located?"*
+- *"Which engineering branches are offered at AIT?"*
+- *"What is the KCET college code for AIT?"*
+- *"Is the CSE programme NBA accredited?"*
+- *"What are the course fees at AIT?"*
+- *"What are the placement statistics at AIT?"*
+- *"Does AIT provide student hostel accommodation?"*
 - *"Who won the 2022 FIFA World Cup in Qatar?"* *(Expected fallback response)*
 
 ---
@@ -200,9 +200,27 @@ python -m unittest tests/test_chatbot.py -v
 
 ---
 
-## 12. Known Limitations
+## 12. Features & Deliverables Checklist
 
-1. **Row-Level Chunking:** Each CSV/JSON row is embedded as a single record. Very long text fields (>256–512 tokens) in custom datasets may be truncated by `all-MiniLM-L6-v2` unless split into smaller rows/chunks beforehand.
-2. **Threshold Sensitivity:** Semantic similarity scores depend on phrasing and domain vocabulary. Domain-adjacent unsupported questions (e.g., asking about a campus policy not in the dataset) can occasionally score above a low retrieval threshold; the strict Groq system prompt acts as a second safety layer to still return the exact fallback message.
-3. **In-Memory Index:** The FAISS `IndexFlatIP` index lives in memory per dataset session (`st.session_state`), which is ideal for small-to-medium CSV/JSON datasets (hundreds to tens of thousands of rows) on a laptop without a database.
-4. **Live Groq Key Required for Natural-Language Synthesis:** Without a valid `GROQ_API_KEY`, the chatbot operates in Retrieval-Only Testing Mode and cannot synthesize fluent natural-language answers from the retrieved rows.
+### Implemented Core & Bonus Features
+- **CSV & JSON Support:** Upload custom `.csv` or `.json` datasets from the sidebar or test with the bundled `data/college_faq.csv`.
+- **Source Citations & Similarity Scores:** Every answer displays inline row citations (`row_id`, original row number, similarity score) plus expandable retrieved source rows.
+- **Multiple LLM Options:** Switch between Groq models (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `allam-2-7b`, or a custom model ID) from the sidebar.
+- **Evaluation Tab:** Built-in **Evaluation** tab in `app.py` to benchmark retrieval gate accuracy, Top-K hit rate, similarity separation, and threshold sweep (`0.25` to `0.50`).
+
+### Assignment Submission Checklist
+1. Source dataset (`data/college_faq.csv`)
+2. Python source code (`src/*.py`, `app.py`, `tests/test_chatbot.py`)
+3. `requirements.txt`
+4. `README.md` (setup & run instructions)
+5. `test_report.md` (10+ questions, expected/actual answers, and grounding check)
+6. **Screenshots:** Launch `streamlit run app.py` locally and capture screenshots of the chat response, source citations/retrieved records, fallback response on an out-of-dataset question, and the Evaluation tab into a `screenshots/` folder before submitting.
+
+---
+
+## 13. Known Limitations
+
+1. **Row-Level Chunking:** Each CSV/JSON row is embedded as a single record. Very long text fields (>256-512 tokens) in custom datasets may be truncated by `all-MiniLM-L6-v2` unless split into smaller rows/chunks beforehand.
+2. **Threshold Sensitivity:** Semantic similarity scores depend on phrasing and domain vocabulary. Domain-adjacent unsupported questions can occasionally score above a low retrieval threshold; the strict Groq system prompt acts as a second safety layer to still return the exact fallback message.
+3. **In-Memory Index:** The FAISS `IndexFlatIP` index lives in memory per dataset session (`st.session_state`), which is ideal for small-to-medium CSV/JSON datasets on a laptop without a database.
+4. **Live Groq Key Required for Natural-Language Synthesis:** Without a valid active `GROQ_API_KEY` (and project-enabled model), the chatbot operates in Retrieval-Only Testing Mode and displays matched rows instead of synthesized prose.

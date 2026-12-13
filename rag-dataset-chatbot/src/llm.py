@@ -10,6 +10,12 @@ from dotenv import load_dotenv
 from src.retriever import FALLBACK_RESPONSE
 
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+AVAILABLE_GROQ_MODELS = (
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "allam-2-7b",
+)
 PLACEHOLDER_KEYS = {
     "",
     "your_groq_api_key_here",
@@ -19,6 +25,8 @@ PLACEHOLDER_KEYS = {
 }
 
 STRICT_SYSTEM_PROMPT = f"""You are a strict dataset-grounded question-answering assistant.
+
+Answer using only the retrieved context. If the context does not contain the answer, say: "{FALLBACK_RESPONSE}" Do not invent facts.
 
 Rules you MUST follow without exception:
 1. Answer the user's question ONLY using facts explicitly stated inside the <dataset_context> block.
@@ -52,12 +60,19 @@ class LLMResponse:
 class GroqAnswerGenerator:
     """Handles Groq API configuration, strict prompting, and error recovery."""
 
-    def __init__(self, load_env: bool = True) -> None:
+    def __init__(self, load_env: bool = True, model: str | None = None) -> None:
         if load_env:
             load_dotenv(override=False)
 
         self._api_key = (os.getenv("GROQ_API_KEY") or "").strip()
-        self.model = (os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
+        env_model = (os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL).strip() or DEFAULT_GROQ_MODEL
+        self.model = (model or env_model).strip() or DEFAULT_GROQ_MODEL
+
+    def set_model(self, model_name: str) -> None:
+        """Update the active Groq model identifier."""
+        cleaned = (model_name or "").strip()
+        if cleaned:
+            self.model = cleaned
 
     def refresh_from_env(self) -> None:
         """Reload GROQ_API_KEY and GROQ_MODEL from environment variables."""
@@ -177,6 +192,17 @@ class GroqAnswerGenerator:
                 error_message=(
                     f"Groq rejected the request for model '{self.model}'. "
                     f"Verify GROQ_MODEL in your .env file. ({type(exc).__name__})"
+                ),
+            )
+        except groq.PermissionDeniedError:
+            return LLMResponse(
+                text="",
+                used_llm=False,
+                model=self.model,
+                error_message=(
+                    f"Groq blocked model '{self.model}' for this API key/project (HTTP 403). "
+                    "Enable the model in Groq Project Limits (console.groq.com/settings/project/limits) "
+                    "or switch GROQ_MODEL in your .env file."
                 ),
             )
         except groq.APIStatusError as exc:

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
@@ -17,21 +18,21 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.chatbot import ChatAnswer, DatasetChatbot  # noqa: E402
+from src.chatbot import ChatAnswer, DEFAULT_BENCHMARK_CASES, DatasetChatbot  # noqa: E402
 from src.data_loader import DatasetError  # noqa: E402
 from src.embeddings import DEFAULT_EMBEDDING_MODEL, EmbeddingError, EmbeddingModel  # noqa: E402
-from src.llm import GroqAnswerGenerator  # noqa: E402
+from src.llm import AVAILABLE_GROQ_MODELS, GroqAnswerGenerator  # noqa: E402
 from src.retriever import FALLBACK_RESPONSE  # noqa: E402
 
-load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
+load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=True)
 
 DEFAULT_DATASET_PATH = PROJECT_ROOT / "data" / "college_faq.csv"
 SAMPLE_QUESTIONS = [
-    "What B.Tech courses are offered?",
-    "What is the eligibility criteria for B.Tech admission?",
-    "What is the annual tuition fee for B.Tech?",
-    "What were the placement statistics and top recruiters?",
-    "What hostel facilities and fees are available?",
+    "Which engineering branches are offered at AIT?",
+    "Where is AIT located?",
+    "What is the KCET college code for AIT?",
+    "Is the CSE programme NBA accredited?",
+    "What are the course fees at AIT?",
 ]
 
 
@@ -48,6 +49,17 @@ def _compute_dataset_signature(raw_bytes: bytes, source_name: str) -> str:
     digest.update(b"::")
     digest.update(raw_bytes)
     return digest.hexdigest()
+
+
+def _render_citations(citations: list[dict[str, Any]]) -> None:
+    """Render concise source citations below grounded answers."""
+    if not citations:
+        return
+    formatted = ", ".join(
+        f"`{c['row_id']}` (Row {c['original_row_number']}, {c['score']:.3f})"
+        for c in citations
+    )
+    st.caption(f"Source Citations: {formatted}")
 
 
 def _render_retrieved_records(message: dict[str, Any]) -> None:
@@ -103,6 +115,16 @@ def _serialize_answer_for_history(result: ChatAnswer) -> dict[str, Any]:
                 }
             )
 
+    citations_data = [
+        {
+            "row_id": c.row_id,
+            "original_row_number": c.original_row_number,
+            "source": c.source,
+            "score": c.score,
+        }
+        for c in result.citations
+    ]
+
     return {
         "role": "assistant",
         "content": result.answer,
@@ -114,6 +136,7 @@ def _serialize_answer_for_history(result: ChatAnswer) -> dict[str, Any]:
         "best_score": best_score,
         "matched_ids": matched_ids,
         "candidates": candidates_data,
+        "citations": citations_data,
     }
 
 
@@ -127,13 +150,73 @@ def _init_session_state() -> None:
         st.session_state.chatbot = None
     if "pending_prompt" not in st.session_state:
         st.session_state.pending_prompt = None
+    if "eval_report" not in st.session_state:
+        st.session_state.eval_report = None
+
+
+def _render_evaluation_tab(
+    chatbot: DatasetChatbot,
+    top_k: int,
+    similarity_threshold: float,
+    selected_model: str,
+    llm_configured: bool,
+) -> None:
+    """Render an interactive evaluation page comparing retrieval accuracy and answer grounding."""
+    st.subheader("Retrieval & Grounding Evaluation")
+    st.caption(
+        "Compare FAISS retrieval accuracy, similarity-score separation between in-dataset and "
+        "out-of-dataset questions, and threshold sweep performance."
+    )
+
+    col_opt1, col_opt2 = st.columns([2, 1])
+    include_llm = col_opt1.checkbox(
+        "Also evaluate live Groq LLM answer generation (uses API quota)",
+        value=False,
+        disabled=not llm_configured,
+    )
+    run_clicked = col_opt2.button(
+        "Run Benchmark Evaluation",
+        type="primary",
+        use_container_width=True,
+    )
+
+    if run_clicked:
+        with st.spinner("Running benchmark evaluation across 10 test questions..."):
+            st.session_state.eval_report = chatbot.evaluate(
+                benchmark_cases=DEFAULT_BENCHMARK_CASES,
+                top_k=top_k,
+                threshold=similarity_threshold,
+                include_llm=include_llm,
+                model_name=selected_model,
+            )
+
+    report = st.session_state.eval_report
+    if report is None:
+        st.info("Click **Run Benchmark Evaluation** to measure retrieval accuracy and grounding quality.")
+        return
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Threshold Gate Accuracy", f"{report['gate_accuracy'] * 100:.1f}%")
+    m2.metric("Top-K Expected ID Hit Rate", f"{report['topk_id_hit_rate'] * 100:.1f}%")
+    m3.metric("Avg In-Dataset Score", f"{report['avg_in_dataset_score']:.3f}")
+    m4.metric("Avg Out-of-Dataset Score", f"{report['avg_out_dataset_score']:.3f}")
+
+    st.caption(
+        f"Recommended threshold from sweep: `{report['recommended_threshold']:.2f}` "
+        f"(Evaluated at Top-K = `{report['top_k']}`, Active Threshold = `{report['threshold']:.2f}`)"
+    )
+
+    st.markdown("#### Per-Question Benchmark Results")
+    st.dataframe(pd.DataFrame(report["rows"]), use_container_width=True, hide_index=True)
+
+    st.markdown("#### Threshold Calibration Sweep")
+    st.dataframe(pd.DataFrame(report["threshold_sweep"]), use_container_width=True, hide_index=True)
 
 
 def main() -> None:
     """Run the Streamlit RAG-Based Dataset Chatbot application."""
     st.set_page_config(
         page_title="RAG-Based Dataset Chatbot",
-        page_icon="📚",
         layout="wide",
     )
     _init_session_state()
@@ -145,7 +228,8 @@ def main() -> None:
     default_threshold = float(os.getenv("DEFAULT_SIMILARITY_THRESHOLD") or 0.35)
 
     llm_generator = GroqAnswerGenerator(load_env=True)
-    llm_status = llm_generator.get_status()
+    base_model = llm_generator.model
+    model_options = list(dict.fromkeys([base_model, *AVAILABLE_GROQ_MODELS, "Custom..."]))
 
     # Sidebar Controls & Metadata
     with st.sidebar:
@@ -189,9 +273,22 @@ def main() -> None:
         )
 
         st.divider()
-        st.subheader("Groq API Status")
+        st.subheader("Groq LLM Configuration")
+        chosen_option = st.selectbox(
+            "Groq Model",
+            options=model_options,
+            index=0,
+            help="Switch between available open-weight Groq models.",
+        )
+        if chosen_option == "Custom...":
+            selected_model = st.text_input("Custom Groq Model ID", value=base_model).strip() or base_model
+        else:
+            selected_model = chosen_option
+        llm_generator.set_model(selected_model)
+        llm_status = llm_generator.get_status()
+
         if llm_status.configured:
-            st.success(f"Configured | Model: `{llm_status.model}`")
+            st.success(f"Configured | Active Model: `{llm_status.model}`")
         else:
             st.warning(
                 "Not Configured — Retrieval-Only Testing Mode\n\n"
@@ -251,16 +348,16 @@ def main() -> None:
                 st.session_state.chatbot = bot
                 st.session_state.dataset_signature = dataset_sig
                 st.session_state.messages = []
+                st.session_state.eval_report = None
         except (DatasetError, EmbeddingError, Exception) as exc:
             st.title("RAG-Based Dataset Chatbot")
             st.error(f"Dataset Indexing Error: {exc}")
             st.stop()
 
     chatbot: DatasetChatbot = st.session_state.chatbot
-    # Keep latest LLM status attached without re-indexing
     chatbot.llm = llm_generator
 
-    # Sidebar Dataset Information (shown after successful indexing)
+    # Sidebar Dataset Information
     with st.sidebar:
         st.divider()
         st.subheader("Dataset Information")
@@ -276,73 +373,86 @@ def main() -> None:
             st.caption(f"Embedding model: `{embedding_model_name}` (CPU)")
             if is_demo_dataset:
                 st.info(
-                    "Demonstration Data Notice: `college_faq.csv` contains fictional "
-                    "sample data for Horizon Institute of Technology and is not verified "
-                    "information about an actual college."
+                    "Demonstration Notice: `college_faq.csv` is a sample dataset for "
+                    "demonstration and testing. Entries marked 'Not Verified' or 'Verify' "
+                    "should be confirmed against official institute sources."
                 )
 
-    # Main Chat Area
+    # Header & Tabs
     st.title("RAG-Based Dataset Chatbot")
     st.caption(
         "Answers are strictly grounded in the supplied dataset. If the dataset does not contain "
         f"an answer, the chatbot returns: \"{FALLBACK_RESPONSE}\""
     )
 
-    if is_demo_dataset:
-        with st.expander("Sample Questions for Demo College FAQ", expanded=False):
-            cols = st.columns(len(SAMPLE_QUESTIONS))
-            for idx, sample_q in enumerate(SAMPLE_QUESTIONS):
-                if cols[idx].button(sample_q, key=f"sample_q_{idx}", use_container_width=True):
-                    st.session_state.pending_prompt = sample_q
+    tab_chat, tab_eval = st.tabs(["Chatbot", "Evaluation"])
 
-    # Render conversation history
-    for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
-            if message["role"] == "assistant":
-                if message.get("error_message") and not message.get("fallback_triggered"):
-                    st.warning(message["error_message"])
-                st.markdown(message["content"])
-                if message.get("best_score") is not None:
-                    st.caption(
-                        f"Top similarity score: `{message['best_score']:.4f}` "
-                        f"(Threshold: `{message['threshold']:.2f}`)"
+    with tab_chat:
+        if is_demo_dataset:
+            with st.expander("Sample Questions for Demo College FAQ", expanded=False):
+                cols = st.columns(len(SAMPLE_QUESTIONS))
+                for idx, sample_q in enumerate(SAMPLE_QUESTIONS):
+                    if cols[idx].button(sample_q, key=f"sample_q_{idx}", use_container_width=True):
+                        st.session_state.pending_prompt = sample_q
+
+        for message in st.session_state.messages:
+            with st.chat_message(message["role"]):
+                if message["role"] == "assistant":
+                    if message.get("error_message") and not message.get("fallback_triggered"):
+                        st.warning(message["error_message"])
+                    st.markdown(message["content"])
+                    _render_citations(message.get("citations") or [])
+                    if message.get("best_score") is not None:
+                        st.caption(
+                            f"Top similarity score: `{message['best_score']:.4f}` "
+                            f"(Threshold: `{message['threshold']:.2f}`)"
+                        )
+                    _render_retrieved_records(message)
+                else:
+                    st.markdown(message["content"])
+
+        user_input = st.chat_input("Ask a question about the dataset...")
+        active_query = user_input or st.session_state.pending_prompt
+        st.session_state.pending_prompt = None
+
+        if active_query is not None:
+            st.session_state.messages.append({"role": "user", "content": active_query})
+            with st.chat_message("user"):
+                st.markdown(active_query)
+
+            with st.chat_message("assistant"):
+                with st.spinner("Searching dataset and generating response..."):
+                    result = chatbot.ask(
+                        question=active_query,
+                        top_k=top_k,
+                        threshold=similarity_threshold,
+                        model_name=selected_model,
                     )
-                _render_retrieved_records(message)
-            else:
-                st.markdown(message["content"])
 
-    # Accept input from chat box or sample button
-    user_input = st.chat_input("Ask a question about the dataset...")
-    active_query = user_input or st.session_state.pending_prompt
-    st.session_state.pending_prompt = None
+                if result.error_message and not result.fallback_triggered:
+                    st.warning(result.error_message)
 
-    if active_query is not None:
-        st.session_state.messages.append({"role": "user", "content": active_query})
-        with st.chat_message("user"):
-            st.markdown(active_query)
+                st.markdown(result.answer)
 
-        with st.chat_message("assistant"):
-            with st.spinner("Searching dataset and generating response..."):
-                result = chatbot.ask(
-                    question=active_query,
-                    top_k=top_k,
-                    threshold=similarity_threshold,
-                )
+                serialized = _serialize_answer_for_history(result)
+                _render_citations(serialized.get("citations") or [])
+                if result.retrieval is not None:
+                    st.caption(
+                        f"Top similarity score: `{result.retrieval.best_score:.4f}` "
+                        f"(Threshold: `{result.retrieval.threshold:.2f}`)"
+                    )
 
-            if result.error_message and not result.fallback_triggered:
-                st.warning(result.error_message)
+                _render_retrieved_records(serialized)
+                st.session_state.messages.append(serialized)
 
-            st.markdown(result.answer)
-
-            if result.retrieval is not None:
-                st.caption(
-                    f"Top similarity score: `{result.retrieval.best_score:.4f}` "
-                    f"(Threshold: `{result.retrieval.threshold:.2f}`)"
-                )
-
-            serialized = _serialize_answer_for_history(result)
-            _render_retrieved_records(serialized)
-            st.session_state.messages.append(serialized)
+    with tab_eval:
+        _render_evaluation_tab(
+            chatbot=chatbot,
+            top_k=top_k,
+            similarity_threshold=similarity_threshold,
+            selected_model=selected_model,
+            llm_configured=llm_status.configured,
+        )
 
 
 if __name__ == "__main__":
