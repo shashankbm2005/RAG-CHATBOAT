@@ -120,6 +120,9 @@ export default function App() {
   const [isAsking, setIsAsking] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [customFile, setCustomFile] = useState<{filename: string; content_base64: string} | null>(
+    null,
+  );
   const [expandedMessages, setExpandedMessages] = useState<Record<string, boolean>>({});
   const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
   const [includeLlmEval, setIncludeLlmEval] = useState(false);
@@ -187,6 +190,7 @@ export default function App() {
           top_k: topK,
           threshold,
           model: selectedModel,
+          ...(customFile ? {custom_file: customFile} : {}),
         }),
       });
       const data = await res.json();
@@ -245,6 +249,7 @@ export default function App() {
           threshold,
           include_llm: includeLlmEval,
           model: selectedModel,
+          ...(customFile ? {custom_file: customFile} : {}),
         }),
       });
       const data = await res.json();
@@ -287,6 +292,7 @@ export default function App() {
       if (!res.ok) {
         setUploadError(data.error || 'Failed to load uploaded dataset.');
       } else {
+        setCustomFile({filename: file.name, content_base64: contentBase64});
         setStatus(data);
         setMessages([]);
         setEvalReport(null);
@@ -308,6 +314,7 @@ export default function App() {
       const res = await fetch('/api/reset-dataset', {method: 'POST'});
       const data = await res.json();
       if (res.ok) {
+        setCustomFile(null);
         setStatus(data);
         setMessages([]);
         setEvalReport(null);
