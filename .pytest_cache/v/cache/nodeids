@@ -1,0 +1,20 @@
+[
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestDatasetProcessing::test_empty_dataset_and_required_column_validation",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestDatasetProcessing::test_load_demo_csv_has_at_least_20_records_and_topics",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestDatasetProcessing::test_load_json_dataset_and_preserve_provenance",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestDatasetProcessing::test_missing_values_and_duplicate_removal",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_01_direct_factual_question",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_02_admission_question",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_03_course_question",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_04_placement_question",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_05_paraphrased_question",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_06_hostel_question",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_07_fee_question",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_08_unsupported_question_returns_exact_fallback",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_09_out_of_dataset_question_returns_exact_fallback",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_case_10_empty_and_invalid_inputs",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_embeddings_are_normalized_and_not_recomputed_per_query",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_llm_fallback_and_error_handling",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_missing_api_key_reports_retrieval_only_mode",
+  "rag-dataset-chatbot/tests/test_chatbot.py::TestRAGPipelineAndScenarios::test_threshold_tuning_calibration_helper"
+]
